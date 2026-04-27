@@ -1,0 +1,441 @@
+{% extends "portal/manage_template.html" %}
+{% load i18n %}
+{% load staticfiles %}
+
+{% block content %}
+
+<div class="modal fade" id="detail_modal" tabindex="-1" role="dialog" aria-labelledby="myModalLabel">
+  <div class="modal-dialog modal-lg" role="document">
+    <div class="modal-content">
+      <div class="modal-header">
+        <button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button>
+        <h4 class="modal-title" id="detail_title">告警自愈历史详情</h4>
+      </div>
+      <div class="modal-body">
+        <div class="row">
+          <div class="col-md-6">
+            <table class="table table-bordered table-striped">
+              <tr>
+                <th style="width: 120px;">ID</th>
+                <td id="detail_id">-</td>
+              </tr>
+              <tr>
+                <th>告警名称</th>
+                <td id="detail_alert_name">-</td>
+              </tr>
+              <tr>
+                <th>告警实例</th>
+                <td id="detail_alert_instance">-</td>
+              </tr>
+              <tr>
+                <th>告警状态</th>
+                <td id="detail_alert_status">-</td>
+              </tr>
+              <tr>
+                <th>执行状态</th>
+                <td id="detail_status">-</td>
+              </tr>
+            </table>
+          </div>
+          <div class="col-md-6">
+            <table class="table table-bordered table-striped">
+              <tr>
+                <th style="width: 120px;">触发时间</th>
+                <td id="detail_trigger_time">-</td>
+              </tr>
+              <tr>
+                <th>开始时间</th>
+                <td id="detail_start_time">-</td>
+              </tr>
+              <tr>
+                <th>结束时间</th>
+                <td id="detail_end_time">-</td>
+              </tr>
+              <tr>
+                <th>执行耗时</th>
+                <td id="detail_duration">-</td>
+              </tr>
+              <tr>
+                <th>执行角色</th>
+                <td id="detail_roles">-</td>
+              </tr>
+            </table>
+          </div>
+        </div>
+        
+        <div class="panel panel-default">
+          <div class="panel-heading">
+            <h4 class="panel-title">
+              <a data-toggle="collapse" href="#collapse_result">执行结果日志</a>
+            </h4>
+          </div>
+          <div id="collapse_result" class="panel-collapse collapse in">
+            <div class="panel-body">
+              <pre id="detail_execution_result" style="max-height: 300px; overflow-y: auto; background-color: #f5f5f5; border: 1px solid #ccc; padding: 10px;">无执行结果</pre>
+            </div>
+          </div>
+        </div>
+        
+        <div class="panel panel-default" id="error_panel" style="display: none;">
+          <div class="panel-heading panel-danger">
+            <h4 class="panel-title">
+              <a data-toggle="collapse" href="#collapse_error">错误信息</a>
+            </h4>
+          </div>
+          <div id="collapse_error" class="panel-collapse collapse in">
+            <div class="panel-body">
+              <pre id="detail_error_message" style="max-height: 200px; overflow-y: auto; background-color: #f2dede; border: 1px solid #ebccd1; color: #a94442; padding: 10px;">无错误信息</pre>
+            </div>
+          </div>
+        </div>
+        
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-default" data-dismiss="modal">关闭</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="row">
+   <div class="col-lg-12">
+      <div class="panel">
+         <div class="row">
+             <div class="col-md-3">
+                 <label>执行状态筛选：</label>
+                 <select class="form-control" id="status_filter">
+                     <option value="">全部状态</option>
+                     <option value="pending">待执行</option>
+                     <option value="running">执行中</option>
+                     <option value="success">成功</option>
+                     <option value="failed">失败</option>
+                     <option value="skipped">已跳过</option>
+                 </select>
+             </div>
+             <div class="col-md-3">
+                 <label>告警名称搜索：</label>
+                 <input type="text" class="form-control" id="alert_name_filter" placeholder="输入告警名称...">
+             </div>
+             <div class="col-md-3">
+                 <label>目标实例搜索：</label>
+                 <input type="text" class="form-control" id="alert_instance_filter" placeholder="输入目标实例...">
+             </div>
+             <div class="col-md-3" style="margin-top: 25px;">
+                 <button type="button" class="btn btn-primary" onclick="applyFilters();">应用筛选</button>
+                 <button type="button" class="btn btn-default" onclick="resetFilters();">重置</button>
+                 <button type="button" class="btn btn-info" onclick="refreshTable();">刷新</button>
+             </div>
+         </div>
+      </div>
+   </div>
+</div>
+
+<div class="row">
+   <div class="col-lg-3">
+      <div class="panel panel-primary">
+          <div class="panel-heading">
+              <div class="row">
+                  <div class="col-xs-3">
+                      <i class="fa fa-bell fa-5x"></i>
+                  </div>
+                  <div class="col-xs-9 text-right">
+                      <div class="huge" id="stat_total">0</div>
+                      <div>总记录数</div>
+                  </div>
+              </div>
+          </div>
+      </div>
+   </div>
+   <div class="col-lg-3">
+      <div class="panel panel-green">
+          <div class="panel-heading">
+              <div class="row">
+                  <div class="col-xs-3">
+                      <i class="fa fa-check-circle fa-5x"></i>
+                  </div>
+                  <div class="col-xs-9 text-right">
+                      <div class="huge" id="stat_success">0</div>
+                      <div>成功</div>
+                  </div>
+              </div>
+          </div>
+      </div>
+   </div>
+   <div class="col-lg-3">
+      <div class="panel panel-red">
+          <div class="panel-heading">
+              <div class="row">
+                  <div class="col-xs-3">
+                      <i class="fa fa-times-circle fa-5x"></i>
+                  </div>
+                  <div class="col-xs-9 text-right">
+                      <div class="huge" id="stat_failed">0</div>
+                      <div>失败</div>
+                  </div>
+              </div>
+          </div>
+      </div>
+   </div>
+   <div class="col-lg-3">
+      <div class="panel panel-yellow">
+          <div class="panel-heading">
+              <div class="row">
+                  <div class="col-xs-3">
+                      <i class="fa fa-clock-o fa-5x"></i>
+                  </div>
+                  <div class="col-xs-9 text-right">
+                      <div class="huge" id="stat_running">0</div>
+                      <div>执行中/待执行</div>
+                  </div>
+              </div>
+          </div>
+      </div>
+   </div>
+</div>
+
+<div class="row">
+   <div class="col-lg-12">
+      <div class="panel panel-default">
+          <table id="alert_history_table" class="display" cellspacing="0" width="100%">
+            <thead>
+                <tr>
+                    <th>ID</th>
+                    <th>告警名称</th>
+                    <th>目标实例</th>
+                    <th>告警状态</th>
+                    <th>执行状态</th>
+                    <th>触发时间</th>
+                    <th>开始时间</th>
+                    <th>结束时间</th>
+                    <th>耗时</th>
+                    <th>执行角色</th>
+                    <th>错误信息</th>
+                    <th>操作</th>
+                </tr>
+            </thead>
+            <tbody>
+            </tbody>
+            <tfoot>
+                <tr>
+                    <th>ID</th>
+                    <th>告警名称</th>
+                    <th>目标实例</th>
+                    <th>告警状态</th>
+                    <th>执行状态</th>
+                    <th>触发时间</th>
+                    <th>开始时间</th>
+                    <th>结束时间</th>
+                    <th>耗时</th>
+                    <th>执行角色</th>
+                    <th>错误信息</th>
+                    <th>操作</th>
+                </tr>
+            </tfoot>
+        </table>
+      </div>
+   </div>
+</div>
+
+{% endblock %}
+
+{% block myjs %}
+<script type="text/javascript" language="javascript">
+var historyTable;
+
+function loadStats() {
+    $.ajax({
+        url: "/portal/api/1.0/alert/history/stats",
+        type: "GET",
+        dataType: "json",
+        success: function(response) {
+            if (response.Result == 'OK') {
+                var data = response.data;
+                $('#stat_total').text(data.total);
+                
+                var successCount = 0;
+                var failedCount = 0;
+                var runningCount = 0;
+                
+                for (var i = 0; i < data.by_status.length; i++) {
+                    var item = data.by_status[i];
+                    if (item.status == 'success') {
+                        successCount = item.count;
+                    } else if (item.status == 'failed') {
+                        failedCount = item.count;
+                    } else if (item.status == 'running' || item.status == 'pending') {
+                        runningCount += item.count;
+                    }
+                }
+                
+                $('#stat_success').text(successCount);
+                $('#stat_failed').text(failedCount);
+                $('#stat_running').text(runningCount);
+            }
+        },
+        error: function() {
+            console.error("Failed to load stats");
+        }
+    });
+}
+
+function applyFilters() {
+    historyTable.ajax.reload();
+    loadStats();
+}
+
+function resetFilters() {
+    $('#status_filter').val('');
+    $('#alert_name_filter').val('');
+    $('#alert_instance_filter').val('');
+    historyTable.ajax.reload();
+    loadStats();
+}
+
+function refreshTable() {
+    historyTable.ajax.reload();
+    loadStats();
+}
+
+function viewDetail(id) {
+    $.ajax({
+        url: "/portal/api/1.0/alert/history/detail/" + id,
+        type: "GET",
+        dataType: "json",
+        success: function(response) {
+            if (response.Result == 'OK') {
+                var data = response.data;
+                
+                $('#detail_id').text(data.id);
+                $('#detail_alert_name').text(data.alert_name);
+                $('#detail_alert_instance').text(data.alert_instance);
+                $('#detail_alert_status').text(data.alert_status);
+                
+                var statusHtml = '<span class="label label-' + data.status_class + '">' + data.status_display + '</span>';
+                $('#detail_status').html(statusHtml);
+                
+                $('#detail_trigger_time').text(data.trigger_time || '-');
+                $('#detail_start_time').text(data.start_time || '-');
+                $('#detail_end_time').text(data.end_time || '-');
+                $('#detail_duration').text(data.duration_display);
+                
+                var rolesText = '-';
+                if (data.executed_roles && data.executed_roles.length > 0) {
+                    if (typeof data.executed_roles == 'string') {
+                        rolesText = data.executed_roles;
+                    } else {
+                        rolesText = data.executed_roles.join(', ');
+                    }
+                }
+                $('#detail_roles').text(rolesText);
+                
+                if (data.execution_result) {
+                    $('#detail_execution_result').text(data.execution_result);
+                } else {
+                    $('#detail_execution_result').text('无执行结果');
+                }
+                
+                if (data.error_message) {
+                    $('#detail_error_message').text(data.error_message);
+                    $('#error_panel').show();
+                } else {
+                    $('#error_panel').hide();
+                }
+                
+                $('#detail_modal').modal('show');
+            } else {
+                alert('获取详情失败: ' + (response.error || '未知错误'));
+            }
+        },
+        error: function() {
+            alert('获取详情失败，请稍后重试');
+        }
+    });
+}
+
+$(document).ready(function() {
+    loadStats();
+    
+    historyTable = $('#alert_history_table').DataTable({
+        processing: true,
+        serverSide: true,
+        ordering: false,
+        searching: false,
+        ajax: {
+            url: "/portal/api/1.0/alert/history/list",
+            type: "GET",
+            data: function(d) {
+                d.status = $('#status_filter').val();
+                d.alert_name = $('#alert_name_filter').val();
+                d.alert_instance = $('#alert_instance_filter').val();
+            }
+        },
+        columns: [
+            { data: 0, visible: true },
+            { data: 1 },
+            { data: 2 },
+            { 
+                data: 3,
+                render: function(data, type, row) {
+                    if (data == 'firing') {
+                        return '<span class="label label-danger">触发中</span>';
+                    } else if (data == 'resolved') {
+                        return '<span class="label label-success">已恢复</span>';
+                    }
+                    return data;
+                }
+            },
+            { 
+                data: 4,
+                render: function(data, type, row) {
+                    var statusClass = row[5];
+                    return '<span class="label label-' + statusClass + '">' + data + '</span>';
+                }
+            },
+            { data: 6 },
+            { data: 7 },
+            { data: 8 },
+            { data: 9 },
+            { data: 10 },
+            { data: 11 },
+            { 
+                data: 0,
+                render: function(data, type, row) {
+                    return '<button type="button" class="btn btn-info btn-xs" onclick="viewDetail(' + data + ');">查看详情</button>';
+                }
+            }
+        ],
+        language: {
+            "sProcessing":   "处理中...",
+            "sLengthMenu":   "显示 _MENU_ 项结果",
+            "sZeroRecords":  "没有匹配结果",
+            "sInfo":         "显示第 _START_ 至 _END_ 项结果，共 _TOTAL_ 项",
+            "sInfoEmpty":    "显示第 0 至 0 项结果，共 0 项",
+            "sInfoFiltered": "(由 _MAX_ 项结果过滤)",
+            "sInfoPostFix":  "",
+            "sSearch":       "搜索:",
+            "sUrl":          "",
+            "sEmptyTable":     "表中数据为空",
+            "sLoadingRecords": "载入中...",
+            "sInfoThousands":  ",",
+            "oPaginate": {
+                "sFirst":    "首页",
+                "sPrevious": "上页",
+                "sNext":     "下页",
+                "sLast":     "末页"
+            },
+            "oAria": {
+                "sSortAscending":  ": 以升序排列此列",
+                "sSortDescending": ": 以降序排列此列"
+            }
+        },
+        "stateSave": true,
+        "pageLength": 10,
+        "lengthMenu": [10, 25, 50, 100]
+    });
+    
+    setInterval(function() {
+        loadStats();
+    }, 30000);
+});
+</script>
+{% endblock %}

@@ -1010,21 +1010,61 @@ def wechat_handler(alert_msg):
 
 def playbook_handler(alert_msg):
     aname = alert_msg["groupLabels"]["alertname"]
+    alert_status = alert_msg["status"]
+    
     if alert_msg["status"] == "resolved":
         logger.error("Recieved Resolved Alert:%s" % aname)
         return
 
     logger.error("Recieved Firing Alert:%s" % aname)
     hosts = []
+    trigger_times = {}
+    
     for alert in alert_msg['alerts']:
         tmp_host = alert["labels"]["instance"]
         tmp_host = tmp_host.split(":")[0]
         hosts.append(tmp_host)
+        trigger_times[tmp_host] = alert.get('startsAt', '')
 
     ops = getPreDefinedAlertHandlers(aname)
+    
+    try:
+        from alert_history_writer import get_alert_history_writer
+        history_writer = get_alert_history_writer()
+        
+        unique_hosts = list(set(hosts))
+        for host in unique_hosts:
+            trigger_time = trigger_times.get(host, '')
+            if len(ops) > 0:
+                history_writer.create_history(
+                    alert_name=aname,
+                    alert_instance=host,
+                    alert_status=alert_status,
+                    trigger_time=trigger_time,
+                    executed_roles=ops,
+                    target_hosts=[host]
+                )
+            else:
+                history_writer.create_history(
+                    alert_name=aname,
+                    alert_instance=host,
+                    alert_status=alert_status,
+                    trigger_time=trigger_time,
+                    executed_roles=[],
+                    target_hosts=[host]
+                )
+                history_writer.update_skipped(
+                    alert_name=aname,
+                    alert_instance=host,
+                    trigger_time=trigger_time,
+                    reason="No predefined handlers configured"
+                )
+    except Exception as e:
+        logger.error("Failed to create alert history: %s" % str(e))
+
     if len(ops) > 0:
         logger.error("Alert %s with predefined handlers." % aname)
-        ansible_alert_take_over(hosts, ops)
+        ansible_alert_take_over(hosts, ops, aname, trigger_times)
     else:
         logger.error("Alert %s without predefined handlers." % aname)
 
@@ -1085,3 +1125,233 @@ def routine_run_once(request):
     response = {}
     response["Result"] = "OK"
     return HttpResponse(json.dumps(response), content_type='application/json')
+
+
+@login_required(login_url='/portal/admlogin')
+def alert_history(request):
+    context = {
+        'uid': request.user,
+        'showname': request.user,
+        'dashboard': "告警自愈历史",
+    }
+    return render(request, 'portal/alert_history.html', context)
+
+
+def format_duration(seconds):
+    if seconds is None:
+        return "-"
+    if seconds < 60:
+        return "%d秒" % seconds
+    elif seconds < 3600:
+        return "%d分%d秒" % (seconds // 60, seconds % 60)
+    else:
+        return "%d小时%d分" % (seconds // 3600, (seconds % 3600) // 60)
+
+
+def get_status_display(status):
+    status_map = {
+        mn_AlertAutoRecoveryHistory.STATUS_PENDING: '待执行',
+        mn_AlertAutoRecoveryHistory.STATUS_RUNNING: '执行中',
+        mn_AlertAutoRecoveryHistory.STATUS_SUCCESS: '成功',
+        mn_AlertAutoRecoveryHistory.STATUS_FAILED: '失败',
+        mn_AlertAutoRecoveryHistory.STATUS_SKIPPED: '已跳过',
+    }
+    return status_map.get(status, status)
+
+
+def get_status_class(status):
+    class_map = {
+        mn_AlertAutoRecoveryHistory.STATUS_PENDING: 'warning',
+        mn_AlertAutoRecoveryHistory.STATUS_RUNNING: 'info',
+        mn_AlertAutoRecoveryHistory.STATUS_SUCCESS: 'success',
+        mn_AlertAutoRecoveryHistory.STATUS_FAILED: 'danger',
+        mn_AlertAutoRecoveryHistory.STATUS_SKIPPED: 'default',
+    }
+    return class_map.get(status, 'default')
+
+
+def alert_history_list(request):
+    try:
+        draw = int(request.GET.get('draw', 1))
+        start = int(request.GET.get('start', 0))
+        length = int(request.GET.get('length', 10))
+        
+        status_filter = request.GET.get('status', '')
+        alert_name_filter = request.GET.get('alert_name', '')
+        alert_instance_filter = request.GET.get('alert_instance', '')
+        
+        queryset = mn_AlertAutoRecoveryHistory.objects.all()
+        
+        if status_filter:
+            queryset = queryset.filter(status=status_filter)
+        if alert_name_filter:
+            queryset = queryset.filter(alert_name__icontains=alert_name_filter)
+        if alert_instance_filter:
+            queryset = queryset.filter(alert_instance__icontains=alert_instance_filter)
+        
+        records_total = mn_AlertAutoRecoveryHistory.objects.count()
+        records_filtered = queryset.count()
+        
+        queryset = queryset.order_by('-created_at')[start:start + length]
+        
+        data = []
+        for record in queryset:
+            row = [
+                record.id,
+                record.alert_name,
+                record.alert_instance,
+                record.alert_status,
+                get_status_display(record.status),
+                get_status_class(record.status),
+            ]
+            
+            if record.trigger_time:
+                row.append(record.trigger_time.strftime('%Y-%m-%d %H:%M:%S'))
+            else:
+                row.append('-')
+            
+            if record.start_time:
+                row.append(record.start_time.strftime('%Y-%m-%d %H:%M:%S'))
+            else:
+                row.append('-')
+            
+            if record.end_time:
+                row.append(record.end_time.strftime('%Y-%m-%d %H:%M:%S'))
+            else:
+                row.append('-')
+            
+            row.append(format_duration(record.duration_seconds))
+            
+            try:
+                executed_roles = json.loads(record.executed_roles) if record.executed_roles else []
+                row.append(', '.join(executed_roles) if executed_roles else '-')
+            except:
+                row.append(record.executed_roles if record.executed_roles else '-')
+            
+            row.append(record.error_message[:100] + '...' if record.error_message and len(record.error_message) > 100 else (record.error_message or '-'))
+            
+            data.append(row)
+        
+        response = {
+            'draw': draw,
+            'recordsTotal': records_total,
+            'recordsFiltered': records_filtered,
+            'data': data,
+        }
+        
+        return HttpResponse(json.dumps(response, ensure_ascii=False), content_type='application/json')
+    
+    except Exception as e:
+        logger.error("alert_history_list error: %s" % str(e))
+        response = {
+            'draw': 1,
+            'recordsTotal': 0,
+            'recordsFiltered': 0,
+            'data': [],
+            'error': str(e),
+        }
+        return HttpResponse(json.dumps(response), content_type='application/json')
+
+
+def alert_history_detail(request, history_id):
+    try:
+        record = mn_AlertAutoRecoveryHistory.objects.get(id=history_id)
+        
+        try:
+            executed_roles = json.loads(record.executed_roles) if record.executed_roles else []
+        except:
+            executed_roles = record.executed_roles
+        
+        try:
+            target_hosts = json.loads(record.target_hosts) if record.target_hosts else []
+        except:
+            target_hosts = record.target_hosts
+        
+        data = {
+            'id': record.id,
+            'alert_name': record.alert_name,
+            'alert_instance': record.alert_instance,
+            'alert_status': record.alert_status,
+            'status': record.status,
+            'status_display': get_status_display(record.status),
+            'status_class': get_status_class(record.status),
+            'trigger_time': record.trigger_time.strftime('%Y-%m-%d %H:%M:%S') if record.trigger_time else None,
+            'start_time': record.start_time.strftime('%Y-%m-%d %H:%M:%S') if record.start_time else None,
+            'end_time': record.end_time.strftime('%Y-%m-%d %H:%M:%S') if record.end_time else None,
+            'duration_seconds': record.duration_seconds,
+            'duration_display': format_duration(record.duration_seconds),
+            'executed_roles': executed_roles,
+            'target_hosts': target_hosts,
+            'execution_result': record.execution_result,
+            'error_message': record.error_message,
+            'created_at': record.created_at.strftime('%Y-%m-%d %H:%M:%S') if record.created_at else None,
+            'updated_at': record.updated_at.strftime('%Y-%m-%d %H:%M:%S') if record.updated_at else None,
+        }
+        
+        response = {
+            'Result': 'OK',
+            'data': data,
+        }
+        return HttpResponse(json.dumps(response, ensure_ascii=False), content_type='application/json')
+    
+    except mn_AlertAutoRecoveryHistory.DoesNotExist:
+        response = {
+            'Result': 'FAIL',
+            'error': 'Record not found',
+        }
+        return HttpResponse(json.dumps(response), content_type='application/json')
+    except Exception as e:
+        logger.error("alert_history_detail error: %s" % str(e))
+        response = {
+            'Result': 'FAIL',
+            'error': str(e),
+        }
+        return HttpResponse(json.dumps(response), content_type='application/json')
+
+
+def alert_history_stats(request):
+    try:
+        from django.db.models import Count
+        from datetime import datetime, timedelta
+        
+        status_stats = mn_AlertAutoRecoveryHistory.objects.values('status').annotate(count=Count('id'))
+        
+        total_count = mn_AlertAutoRecoveryHistory.objects.count()
+        
+        last_24h = datetime.now() - timedelta(hours=24)
+        last_24h_count = mn_AlertAutoRecoveryHistory.objects.filter(created_at__gte=last_24h).count()
+        
+        status_map = {
+            mn_AlertAutoRecoveryHistory.STATUS_PENDING: '待执行',
+            mn_AlertAutoRecoveryHistory.STATUS_RUNNING: '执行中',
+            mn_AlertAutoRecoveryHistory.STATUS_SUCCESS: '成功',
+            mn_AlertAutoRecoveryHistory.STATUS_FAILED: '失败',
+            mn_AlertAutoRecoveryHistory.STATUS_SKIPPED: '已跳过',
+        }
+        
+        stats = {
+            'total': total_count,
+            'last_24h': last_24h_count,
+            'by_status': [],
+        }
+        
+        for item in status_stats:
+            stats['by_status'].append({
+                'status': item['status'],
+                'status_display': status_map.get(item['status'], item['status']),
+                'count': item['count'],
+            })
+        
+        response = {
+            'Result': 'OK',
+            'data': stats,
+        }
+        return HttpResponse(json.dumps(response, ensure_ascii=False), content_type='application/json')
+    
+    except Exception as e:
+        logger.error("alert_history_stats error: %s" % str(e))
+        response = {
+            'Result': 'FAIL',
+            'error': str(e),
+        }
+        return HttpResponse(json.dumps(response), content_type='application/json')

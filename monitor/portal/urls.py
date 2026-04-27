@@ -22,6 +22,7 @@ urlpatterns = [
     url(r'^wechatman$',     views.wechatman,    name='wechatman'),
     url(r'^ansibleman',     views.ansibleman,   name='ansibleman'),
     url(r'^aiman$',         views.aiman,        name='aiman'),
+    url(r'^alert_history$', views.alert_history, name='alert_history'),
     url(r'^apscheduleman$', views.apscheduleman,        name='apscheduleman$'),
 
     url(r'^api/1.0/wechat/edit$',       views.edit_wechat,       name='edit_wechat'),
@@ -31,6 +32,9 @@ urlpatterns = [
     url(r'^api/1.0/alertbyansible$',    views.alertByAnsible,    name='alertByAnsible'),
     url(r'^api/1.0/alert/handler/add$', views.alertAddHandler,   name='alertAddHandler'),
     url(r'^api/1.0/alert/handler/del$', views.alertDelHandler,   name='alertDelHandler'),
+    url(r'^api/1.0/alert/history/list$', views.alert_history_list, name='alert_history_list'),
+    url(r'^api/1.0/alert/history/detail/(?P<history_id>\d+)$', views.alert_history_detail, name='alert_history_detail'),
+    url(r'^api/1.0/alert/history/stats$', views.alert_history_stats, name='alert_history_stats'),
     url(r'^api/1.0/admin_login$',       views.admin_login,       name='admin_login'),
     url(r'^api/1.0/gen_yaml$',          views.gen_yaml,          name='gen_yaml'),
 

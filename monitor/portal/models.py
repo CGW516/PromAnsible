@@ -76,3 +76,46 @@ class mn_routine_crob_job(models.Model):
     action_name = models.CharField(max_length=30)
     target_name = models.CharField(max_length=100)
     cron_paras  = models.CharField(max_length=100)
+
+class mn_AlertAutoRecoveryHistory(models.Model):
+    STATUS_PENDING = 'pending'
+    STATUS_RUNNING = 'running'
+    STATUS_SUCCESS = 'success'
+    STATUS_FAILED = 'failed'
+    STATUS_SKIPPED = 'skipped'
+
+    STATUS_CHOICES = (
+        (STATUS_PENDING, '待执行'),
+        (STATUS_RUNNING, '执行中'),
+        (STATUS_SUCCESS, '成功'),
+        (STATUS_FAILED, '失败'),
+        (STATUS_SKIPPED, '已跳过'),
+    )
+
+    alert_name = models.CharField(max_length=100, help_text='告警名称')
+    alert_instance = models.CharField(max_length=100, help_text='告警实例（目标主机）')
+    alert_status = models.CharField(max_length=20, default='firing', help_text='告警状态：firing/resolved')
+    trigger_time = models.DateTimeField(help_text='告警触发时间')
+    
+    executed_roles = models.CharField(max_length=500, blank=True, null=True, help_text='执行的Ansible角色列表(JSON)')
+    target_hosts = models.CharField(max_length=500, blank=True, null=True, help_text='目标主机列表(JSON)')
+    
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default=STATUS_PENDING, help_text='执行状态')
+    start_time = models.DateTimeField(blank=True, null=True, help_text='执行开始时间')
+    end_time = models.DateTimeField(blank=True, null=True, help_text='执行结束时间')
+    duration_seconds = models.IntegerField(blank=True, null=True, help_text='执行耗时(秒)')
+    
+    execution_result = models.TextField(blank=True, null=True, help_text='执行结果日志')
+    error_message = models.TextField(blank=True, null=True, help_text='错误信息')
+    
+    created_at = models.DateTimeField(auto_now_add=True, help_text='记录创建时间')
+    updated_at = models.DateTimeField(auto_now=True, help_text='记录更新时间')
+
+    class Meta:
+        db_table = 'mn_alert_auto_recovery_history'
+        ordering = ['-created_at']
+        verbose_name = '告警自愈历史'
+        verbose_name_plural = '告警自愈历史'
+
+    def __unicode__(self):
+        return '%s - %s' % (self.alert_name, self.alert_instance)

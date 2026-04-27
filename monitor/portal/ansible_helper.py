@@ -280,7 +280,7 @@ def ansible_routine_run_once(op, group, entity):
     _message = json.dumps(message)
     zmq_send('127.0.0.1', _message, MONITORD_CMD_QUEUE_PORT)
 
-def ansible_alert_take_over(hosts, ops):
+def ansible_alert_take_over(hosts, ops, alert_name=None, trigger_times=None):
     url = ansible_get_git_url()
     prj_name = url.split('/')[-1].split('.')[0]
     message = {}
@@ -291,5 +291,7 @@ def ansible_alert_take_over(hosts, ops):
     message['username'], message['password'] = get_host_username_and_password("", hosts[0])
     message["before_prompt"] = "Ansible Alert Operation start ... ..."
     message["after_prompt"]  = "Ansible Alert Operation finished."
+    message["alert_name"] = alert_name
+    message["trigger_times"] = trigger_times if trigger_times else {}
     _message = json.dumps(message)
     zmq_send('127.0.0.1', _message, MONITORD_CMD_QUEUE_PORT)
