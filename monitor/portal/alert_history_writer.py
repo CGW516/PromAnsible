@@ -31,7 +31,9 @@ MAX_QUEUE_SIZE = 10000
 ALERT_HISTORY_RESULT_PORT = 9998
 
 FALLBACK_DB_PATH = '/storage/log/alert_history_fallback.db'
-FALLBACK_SYNC_INTERVAL = 60.0
+FALLBACK_SYNC_INTERVAL = 5.0
+ALERT_HISTORY_FALLBACK_LOG = '/storage/log/alert_history_fallback.log'
+FALLBACK_LOG_CHECK_INTERVAL = 5.0
 
 
 class AlertHistoryFallbackStore(object):
@@ -147,10 +149,36 @@ class AlertHistoryWriter(object):
         
         self._fallback_store = AlertHistoryFallbackStore()
         
+        self._log_file_position = 0
+        self._processed_log_entries = set()
+        self._log_position_file = '/storage/log/alert_history_fallback.pos'
+        self._load_log_position()
+        
         self._create_worker = None
         self._update_worker = None
         self._zmq_worker = None
         self._fallback_sync_worker = None
+        self._log_reader_worker = None
+
+    def _load_log_position(self):
+        try:
+            if os.path.exists(self._log_position_file):
+                with open(self._log_position_file, 'r') as f:
+                    pos_str = f.read().strip()
+                    if pos_str:
+                        self._log_file_position = int(pos_str)
+        except:
+            pass
+
+    def _save_log_position(self):
+        try:
+            log_dir = os.path.dirname(self._log_position_file)
+            if not os.path.exists(log_dir):
+                os.makedirs(log_dir)
+            with open(self._log_position_file, 'w') as f:
+                f.write(str(self._log_file_position))
+        except:
+            pass
 
     def start(self):
         if self._running:
@@ -173,6 +201,10 @@ class AlertHistoryWriter(object):
         self._fallback_sync_worker = threading.Thread(target=self._fallback_sync_worker)
         self._fallback_sync_worker.daemon = True
         self._fallback_sync_worker.start()
+        
+        self._log_reader_worker = threading.Thread(target=self._log_reader_worker)
+        self._log_reader_worker.daemon = True
+        self._log_reader_worker.start()
         
         logger.error("AlertHistoryWriter: started with batch_size=%d, flush_interval=%.1fs" % (BATCH_SIZE, FLUSH_INTERVAL))
 
@@ -537,6 +569,82 @@ class AlertHistoryWriter(object):
                     
             except Exception as e:
                 logger.error("AlertHistoryWriter: fallback_sync_worker error: %s" % str(e))
+
+    def _log_reader_worker(self):
+        while self._running:
+            try:
+                time.sleep(FALLBACK_LOG_CHECK_INTERVAL)
+                
+                if not os.path.exists(ALERT_HISTORY_FALLBACK_LOG):
+                    continue
+                
+                current_size = os.path.getsize(ALERT_HISTORY_FALLBACK_LOG)
+                if current_size < self._log_file_position:
+                    self._log_file_position = 0
+                    self._processed_log_entries.clear()
+                
+                if current_size == self._log_file_position:
+                    continue
+                
+                with open(ALERT_HISTORY_FALLBACK_LOG, 'r') as f:
+                    f.seek(self._log_file_position)
+                    new_lines = f.readlines()
+                    self._log_file_position = f.tell()
+                
+                self._save_log_position()
+                
+                processed_count = 0
+                for line in new_lines:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    
+                    try:
+                        log_entry = json.loads(line)
+                        entry_timestamp = log_entry.get('timestamp', '')
+                        data = log_entry.get('data', {})
+                        
+                        action = data.get('action')
+                        fingerprint = data.get('fingerprint', '')
+                        
+                        entry_key = "%s:%s:%s" % (fingerprint, action, entry_timestamp)
+                        if entry_key in self._processed_log_entries:
+                            continue
+                        
+                        if action == 'started' and fingerprint:
+                            self.update_started(
+                                alert_fingerprint=fingerprint,
+                                alert_name=data.get('alert_name'),
+                                alert_instance=data.get('alert_instance')
+                            )
+                            self._processed_log_entries.add(entry_key)
+                            processed_count += 1
+                        
+                        elif action == 'completed' and fingerprint:
+                            self.update_completed(
+                                alert_fingerprint=fingerprint,
+                                alert_name=data.get('alert_name'),
+                                alert_instance=data.get('alert_instance'),
+                                success=data.get('success', True),
+                                execution_result=data.get('execution_result'),
+                                error_message=data.get('error_message'),
+                                duration_seconds=data.get('duration_seconds')
+                            )
+                            self._processed_log_entries.add(entry_key)
+                            processed_count += 1
+                            
+                    except Exception as e:
+                        logger.error("AlertHistoryWriter: log reader parse line error: %s" % str(e))
+                        continue
+                
+                if len(self._processed_log_entries) > 10000:
+                    self._processed_log_entries = set(list(self._processed_log_entries)[-5000:])
+                
+                if processed_count > 0:
+                    logger.error("AlertHistoryWriter: log reader processed %d new entries" % processed_count)
+                    
+            except Exception as e:
+                logger.error("AlertHistoryWriter: log_reader_worker error: %s" % str(e))
 
 
 _history_writer = None

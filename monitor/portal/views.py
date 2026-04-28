@@ -1010,8 +1010,12 @@ def wechat_handler(alert_msg):
 
 import hashlib
 
-def generate_alert_fingerprint(alert_name, alert_instance, trigger_time):
-    fingerprint_str = "%s:%s:%s" % (alert_name, alert_instance, str(trigger_time))
+def generate_alert_fingerprint(labels):
+    sorted_keys = sorted(labels.keys())
+    fingerprint_parts = []
+    for key in sorted_keys:
+        fingerprint_parts.append("%s=%s" % (key, labels[key]))
+    fingerprint_str = ",".join(fingerprint_parts)
     return hashlib.md5(fingerprint_str).hexdigest()
 
 def playbook_handler(alert_msg):
@@ -1026,6 +1030,7 @@ def playbook_handler(alert_msg):
     hosts = []
     trigger_times = {}
     fingerprints = {}
+    alert_labels_map = {}
     
     for alert in alert_msg['alerts']:
         tmp_host = alert["labels"]["instance"]
@@ -1034,7 +1039,9 @@ def playbook_handler(alert_msg):
         trigger_time = alert.get('startsAt', '')
         trigger_times[tmp_host] = trigger_time
         
-        fingerprint = generate_alert_fingerprint(aname, tmp_host, trigger_time)
+        labels = alert["labels"]
+        alert_labels_map[tmp_host] = labels
+        fingerprint = generate_alert_fingerprint(labels)
         fingerprints[tmp_host] = fingerprint
 
     ops = getPreDefinedAlertHandlers(aname)

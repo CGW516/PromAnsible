@@ -9,21 +9,52 @@ logger = getMonitorLogger()
 redirect_str = " 2>&1 | tee -a /storage/log/task.log"
 
 ALERT_HISTORY_RESULT_PORT = 9998
+ALERT_HISTORY_FALLBACK_LOG = '/storage/log/alert_history_fallback.log'
+
+
+def write_to_fallback_log(result_dict):
+    try:
+        log_dir = os.path.dirname(ALERT_HISTORY_FALLBACK_LOG)
+        if not os.path.exists(log_dir):
+            os.makedirs(log_dir)
+        
+        log_entry = {
+            'timestamp': datetime.now().strftime('%Y-%m-%d %H:%M:%S.%f'),
+            'data': result_dict
+        }
+        
+        with open(ALERT_HISTORY_FALLBACK_LOG, 'a') as f:
+            f.write(json.dumps(log_entry) + '\n')
+            f.flush()
+        
+        logger.error("write_to_fallback_log: written entry for fingerprint=%s" % result_dict.get('fingerprint', 'unknown'))
+        return True
+    except Exception as e:
+        logger.error("write_to_fallback_log error: %s" % str(e))
+        return False
 
 
 def send_alert_history_result(result_dict):
+    zmq_success = False
     try:
         context = zmq.Context()
         socket = context.socket(zmq.PUSH)
+        socket.setsockopt(zmq.SNDTIMEO, 5000)
         socket.connect("tcp://127.0.0.1:%s" % ALERT_HISTORY_RESULT_PORT)
         socket.send(json.dumps(result_dict))
         socket.close()
         context.term()
-        logger.error("send_alert_history_result: sent result for fingerprint=%s" % result_dict.get('fingerprint', 'unknown'))
-        return True
+        zmq_success = True
+        logger.error("send_alert_history_result: ZMQ sent for fingerprint=%s" % result_dict.get('fingerprint', 'unknown'))
     except Exception as e:
-        logger.error("send_alert_history_result error: %s" % str(e))
-        return False
+        logger.error("send_alert_history_result ZMQ error: %s, will write to fallback log" % str(e))
+    
+    if not zmq_success:
+        write_to_fallback_log(result_dict)
+    else:
+        write_to_fallback_log(result_dict)
+    
+    return zmq_success
 
 
 def send_alert_started(fingerprint, alert_name, alert_instance):
