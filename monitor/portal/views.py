@@ -1008,6 +1008,12 @@ def wechat_handler(alert_msg):
     send_text_msg(ulist, wechat_msg)
     logger.error("below is the wechat message\n%s" % wechat_msg)
 
+import hashlib
+
+def generate_alert_fingerprint(alert_name, alert_instance, trigger_time):
+    fingerprint_str = "%s:%s:%s" % (alert_name, alert_instance, str(trigger_time))
+    return hashlib.md5(fingerprint_str).hexdigest()
+
 def playbook_handler(alert_msg):
     aname = alert_msg["groupLabels"]["alertname"]
     alert_status = alert_msg["status"]
@@ -1019,12 +1025,17 @@ def playbook_handler(alert_msg):
     logger.error("Recieved Firing Alert:%s" % aname)
     hosts = []
     trigger_times = {}
+    fingerprints = {}
     
     for alert in alert_msg['alerts']:
         tmp_host = alert["labels"]["instance"]
         tmp_host = tmp_host.split(":")[0]
         hosts.append(tmp_host)
-        trigger_times[tmp_host] = alert.get('startsAt', '')
+        trigger_time = alert.get('startsAt', '')
+        trigger_times[tmp_host] = trigger_time
+        
+        fingerprint = generate_alert_fingerprint(aname, tmp_host, trigger_time)
+        fingerprints[tmp_host] = fingerprint
 
     ops = getPreDefinedAlertHandlers(aname)
     
@@ -1035,8 +1046,11 @@ def playbook_handler(alert_msg):
         unique_hosts = list(set(hosts))
         for host in unique_hosts:
             trigger_time = trigger_times.get(host, '')
+            fingerprint = fingerprints.get(host, '')
+            
             if len(ops) > 0:
                 history_writer.create_history(
+                    alert_fingerprint=fingerprint,
                     alert_name=aname,
                     alert_instance=host,
                     alert_status=alert_status,
@@ -1046,6 +1060,7 @@ def playbook_handler(alert_msg):
                 )
             else:
                 history_writer.create_history(
+                    alert_fingerprint=fingerprint,
                     alert_name=aname,
                     alert_instance=host,
                     alert_status=alert_status,
@@ -1054,6 +1069,7 @@ def playbook_handler(alert_msg):
                     target_hosts=[host]
                 )
                 history_writer.update_skipped(
+                    alert_fingerprint=fingerprint,
                     alert_name=aname,
                     alert_instance=host,
                     trigger_time=trigger_time,
@@ -1064,7 +1080,7 @@ def playbook_handler(alert_msg):
 
     if len(ops) > 0:
         logger.error("Alert %s with predefined handlers." % aname)
-        ansible_alert_take_over(hosts, ops, aname, trigger_times)
+        ansible_alert_take_over(hosts, ops, aname, trigger_times, fingerprints)
     else:
         logger.error("Alert %s without predefined handlers." % aname)
 
@@ -1170,6 +1186,7 @@ def get_status_class(status):
     return class_map.get(status, 'default')
 
 
+@login_required(login_url='/portal/admlogin')
 def alert_history_list(request):
     try:
         draw = int(request.GET.get('draw', 1))
@@ -1253,6 +1270,7 @@ def alert_history_list(request):
         return HttpResponse(json.dumps(response), content_type='application/json')
 
 
+@login_required(login_url='/portal/admlogin')
 def alert_history_detail(request, history_id):
     try:
         record = mn_AlertAutoRecoveryHistory.objects.get(id=history_id)
@@ -1309,6 +1327,7 @@ def alert_history_detail(request, history_id):
         return HttpResponse(json.dumps(response), content_type='application/json')
 
 
+@login_required(login_url='/portal/admlogin')
 def alert_history_stats(request):
     try:
         from django.db.models import Count

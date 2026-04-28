@@ -92,6 +92,7 @@ class mn_AlertAutoRecoveryHistory(models.Model):
         (STATUS_SKIPPED, '已跳过'),
     )
 
+    alert_fingerprint = models.CharField(max_length=128, unique=True, help_text='告警唯一标识(fingerprint)')
     alert_name = models.CharField(max_length=100, help_text='告警名称')
     alert_instance = models.CharField(max_length=100, help_text='告警实例（目标主机）')
     alert_status = models.CharField(max_length=20, default='firing', help_text='告警状态：firing/resolved')
@@ -116,6 +117,11 @@ class mn_AlertAutoRecoveryHistory(models.Model):
         ordering = ['-created_at']
         verbose_name = '告警自愈历史'
         verbose_name_plural = '告警自愈历史'
+        index_together = [
+            ['alert_name', 'alert_instance'],
+            ['status'],
+            ['created_at'],
+        ]
 
     def __unicode__(self):
         return '%s - %s' % (self.alert_name, self.alert_instance)
